@@ -34,6 +34,12 @@ class Motor(unittest.TestCase):
     def test_rutas(self):
         self.assertEqual(list(columnas(pd.DataFrame({'q1/id_hogar':['A']}))),['id_hogar'])
         with self.assertRaises(ErrorDatos): columnas(pd.DataFrame({'q1/id_hogar':['A'],'q2/id_hogar':['B']}))
+    def test_opciones_seleccion_multiple_homonimas(self):
+        # Exportación XML real: dos select_multiple comparten las opciones NS y NR.
+        t=pd.DataFrame({'q15/beneficios_priorizados':['precio NS'],'q15/beneficios_priorizados/precio':['1'],
+                        'q15/beneficios_priorizados/NS':['1'],'q15/dificultades_priorizadas':['NS'],
+                        'q15/dificultades_priorizadas/NS':['1'],'benef_precio':['1']})
+        self.assertEqual(sorted(columnas(t)),['benef_precio','beneficios_priorizados','dificultades_priorizadas'])
     def test_repeticiones_no_multiplican_hogares(self):
         d,_=adaptar_kobo(fixture());self.assertEqual(len(d['Hogares']),120);self.assertGreater(len(d['Certificaciones']),120)
     def test_margen_certificacion_sin_fecha_inventada(self):
@@ -44,6 +50,18 @@ class Motor(unittest.TestCase):
         t['encuesta'].loc[1,'salud_acceso']='';t['encuesta'].loc[1,'salud_acceso_respuesta']='NA'
         d,_=adaptar_kobo(t);self.assertEqual(d['Hogares'][0]['vc_usd'],'0');self.assertEqual(d['Hogares'][1]['salud_acceso'],'')
         self.assertTrue(any(e['id_hogar']==d['Hogares'][1]['id_hogar'] and e['campo']=='salud_acceso' and e['estado']=='NA' for e in d['Estados']))
+    def test_ventas_descuadradas_no_bloquean(self):
+        t=fixture();t['encuesta'].loc[0,'n_ventas']='2'
+        d,a=adaptar_kobo(t)
+        self.assertEqual(len(d['Hogares']),120)
+        self.assertTrue(any(x['campo']=='n_ventas' for x in a))
+    def test_na_estructural_y_duracion(self):
+        t=fixture();e=t['encuesta']
+        e.loc[0,'pago_inclusion']='SI';e.loc[0,'pago_incluido_usd']=''
+        e['duracion_min']='';e['inicio_entrevista']='2026-12-01T09:00:00';e['fin_entrevista']='2026-12-01T09:40:00';e['pausas_min']='5'
+        d,a=adaptar_kobo(t)
+        self.assertTrue(any(x['id_hogar']==d['Hogares'][0]['id_hogar'] and x['campo']=='pago_incluido_usd' and x['estado']=='NA' for x in d['Estados']))
+        self.assertEqual(d['Hogares'][0]['duracion_min'],'35.0')
     def test_huerfana(self):
         t=fixture();t['certificaciones'].loc[0,'_parent_index']='9999'
         with self.assertRaises(ErrorDatos): adaptar_kobo(t)

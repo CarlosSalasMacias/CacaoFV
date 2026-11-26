@@ -13,11 +13,20 @@ def texto(v):
     return str(v).strip()
 
 def columnas(tabla):
-    """Reconoce rutas de grupos sin aceptar dos columnas con el mismo nombre final."""
-    nombres = [re.split(r'[/\\]', str(c))[-1] for c in tabla.columns]
+    """Reconoce rutas de grupos sin aceptar dos columnas con el mismo nombre final.
+
+    Kobo expande cada pregunta de selección múltiple en columnas «pregunta/opción»
+    (p. ej. beneficios_priorizados/NS y dificultades_priorizadas/NS). Esas columnas
+    de opción no se usan (el formulario calcula benef_* y dific_*) y se descartan
+    antes de comprobar ambigüedades, para que dos opciones homónimas no bloqueen la carga."""
+    partes = [re.split(r'[/\\]', str(c)) for c in tabla.columns]
+    finales = {p[-1] for p in partes}
+    conservar = [len(p) < 2 or p[-2] not in finales for p in partes]
+    t = tabla.loc[:, conservar].copy()
+    nombres = [p[-1] for p, ok in zip(partes, conservar) if ok]
     if len(nombres) != len(set(nombres)):
         raise ErrorDatos('Hay columnas ambiguas con el mismo nombre final. Exporte nombres XML, sin etiquetas.')
-    t = tabla.copy(); t.columns = nombres
+    t.columns = nombres
     return t.fillna('').map(texto)
 
 def fecha(v):
@@ -83,6 +92,27 @@ def adaptar_kobo(hojas):
                 h[c]=''; estado=raw
             if estado in ('NS','NR','NA'): h[c]=''
             if estado: estados.append(dict(id_hogar=h['id_hogar'],campo=c,estado=estado,fuente='KOBO',nota=''))
+        # Kobo deja vacíos los cálculos *_estado de preguntas no relevantes. Esos vacíos
+        # son NA estructurales (la pregunta no aplicaba), no faltantes sin motivo.
+        registrados={e['campo'] for e in estados if e['id_hogar']==h['id_hogar']}
+        for c,aplica in [('pago_incluido_usd',h['pago_inclusion']=='PARCIAL'),
+                         ('conv_bosque_ha',h['conv_bosque']!='0'),
+                         ('n_aplic_plag',h['plag_sint']!='0')]:
+            if h[c]=='' and not aplica and c not in registrados:
+                estados.append(dict(id_hogar=h['id_hogar'],campo=c,estado='NA',fuente='KOBO',nota='No aplicable según respuesta previa'))
+        # El cálculo de duración del formulario usa el metadato «end», que Kobo fija al
+        # finalizar y no siempre llega a duracion_min. Se reconstruye aquí: fin − inicio − pausas.
+        if h['duracion_min']=='':
+            ini,fin=texto(r.get('inicio_entrevista',r.get('start',''))),texto(r.get('fin_entrevista',r.get('end','')))
+            if ini and fin:
+                try:
+                    minutos=(pd.Timestamp(fin)-pd.Timestamp(ini)).total_seconds()/60-float(texto(r.get('pausas_min','')) or 0)
+                except (ValueError,TypeError):
+                    minutos=None
+                if minutos is not None and 0<=minutos<=240:
+                    h['duracion_min']=f'{minutos:.1f}'
+                else:
+                    avisos.append(dict(id_hogar=h['id_hogar'],campo='duracion_min',mensaje='Duración no plausible (formulario reabierto o pausas mal registradas); queda sin calcular.'))
         if h['pago_inclusion']=='':
             # Mantener incertidumbre como faltante, sin imputar prima adicional.
             # La sensibilidad del motor también reconoce NR, NS y vacío.
@@ -132,10 +162,17 @@ def adaptar_kobo(hojas):
             avisos.append(dict(id_hogar=id,campo='certificacion',mensaje='Certificado incorporado o parcial dentro del periodo; el hogar sigue en C1 porque otro esquema cubre todo el SAF el año completo'))
     for _,r in principal.iterrows():
         id=r.id_hogar
-        for contador,lista in [('n_certificados',certs),('n_ventas',ventas)]:
-            n=texto(r.get(contador,''))
-            if n and float(n)!=sum(x['id_hogar']==id for x in lista):
-                raise ErrorDatos(f'{id}: {contador} no coincide con las filas repetidas. Incluya todas las hojas del Excel.')
+        n=texto(r.get('n_certificados',''))
+        if n and float(n)!=sum(x['id_hogar']==id for x in certs):
+            raise ErrorDatos(f'{id}: n_certificados no coincide con las filas repetidas. Incluya todas las hojas del Excel.')
+        # El detalle de ventas solo sirve para contrastar vc_usd: si no cuadra con n_ventas
+        # (p. ej. un envío editado en Kobo que conserva filas sobrantes), se descarta ese
+        # detalle con aviso en lugar de bloquear todo el archivo.
+        n=texto(r.get('n_ventas',''))
+        filas=sum(x['id_hogar']==id for x in ventas)
+        if n and float(n)!=filas:
+            ventas=[x for x in ventas if x['id_hogar']!=id]
+            avisos.append(dict(id_hogar=id,campo='n_ventas',mensaje=f'n_ventas={n} pero hay {filas} filas de ventas; se descartó el detalle de ventas de este hogar. Revise el envío en Kobo.'))
     meta=[dict(clave=k,valor=v) for k,v in dict(tipo_datos='SIMULACION' if etapa=='SIMULACION' else 'CAMPO',
         etapa=etapa,periodo_inicio=PERIODO[0],periodo_fin=PERIODO[1],diseno='NO_DEFINIDO',version_app=VERSION).items()]
     return dict(Hogares=hogares,Estados=estados,Certificaciones=certs,Ventas=ventas,Metadatos=meta),avisos

@@ -19,3 +19,20 @@ Mensajes específicos para exportaciones vacías y con encabezados de etiquetas.
 
 ## Cómo exportar de Kobo
 Descargar en **Tipo XLS**, con **«Valores y encabezados XML»** (no «Etiquetas»), **incluir todas las versiones** del formulario y **todas las hojas** (grupos repetidos). Exportar PILOTO, CAMPO y SIMULACION por separado.
+
+## Correcciones tras probar una exportación real de Kobo (2 simulaciones)
+
+- **Selección múltiple homónima.** Kobo expande `beneficios_priorizados` y
+  `dificultades_priorizadas` en columnas `pregunta/opción`; ambas tienen las opciones `NS` y
+  `NR`. La versión 0.5 rechazaba por ello cualquier exportación XML real («columnas ambiguas»).
+  Ahora las columnas de opción se descartan (el formulario ya calcula `benef_*` y `dific_*`).
+- **Detalle de ventas descuadrado.** Si `n_ventas` no coincide con las filas de la repetición
+  (p. ej. un envío editado en Kobo que conserva filas), se descarta el detalle de ventas de ese
+  hogar con aviso, en lugar de bloquear todo el archivo. El descuadre de certificados sigue
+  siendo un error, porque afecta a la clasificación C1.
+- **NA estructural.** Kobo deja vacíos los `*_estado` de preguntas no relevantes.
+  `pago_incluido_usd` (si la prima no es PARCIAL), `conv_bosque_ha` (sin conversión) y
+  `n_aplic_plag` (sin plaguicidas) se registran como NA, no como faltantes sin motivo.
+- **Duración.** El cálculo `duracion_min` del formulario depende del metadato `end` y llega
+  vacío. Se reconstruye como fin − inicio − pausas; si es negativa o mayor de 240 min
+  (formulario reabierto otro día) queda sin calcular, con aviso.

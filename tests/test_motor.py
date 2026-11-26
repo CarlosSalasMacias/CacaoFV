@@ -8,6 +8,7 @@ from unittest.mock import patch
 from aplicacion import adaptar_kobo, columnas, ejecutar_archivo, PERIODO
 from comun import ErrorDatos, derivar
 from analisis_pregrado import normalizar
+from esquema import VERSION
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -132,5 +133,76 @@ class Motor(unittest.TestCase):
         self.assertEqual([len(linea.get_xdata()) for linea in perfiles],[2,4])
         self.assertEqual(perfiles[0].get_linestyle(),'None')
         self.assertIn('C0 n=0 · C1 n=9',' '.join(texto.get_text() for texto in fig.axes[0].texts))
+
+    # ---- Pruebas de la versión 0.6 ----
+    def _piloto(self,n_por_grupo=4,keep=None):
+        t=fixture();e=t['encuesta']
+        sel=pd.concat([e[e.grupo_cert=='C0'].head(n_por_grupo),e[e.grupo_cert=='C1'].head(n_por_grupo)])
+        e=sel.copy();e['tipo_levantamiento']='PILOTO';e['id_hogar']=['FV-'+str(i+1).zfill(3) for i in range(len(e))]
+        c=t['certificaciones'];c=c[c._parent_index.isin(e._index)]
+        e['n_certificados']=[str((c._parent_index==i).sum()) for i in e._index]
+        return {'encuesta':e.reset_index(drop=True),'certificaciones':c.reset_index(drop=True)}
+    def test_piloto_pequeno_de_extremo_a_extremo(self):
+        t=self._piloto();self.assertEqual(len(t['encuesta']),8)
+        with patch('aplicacion.pd.read_excel',return_value=t):
+            r,z=ejecutar_archivo(b'fixture piloto','piloto.xlsx')
+        r=json.loads(r);self.assertEqual(r['etapa'],'PILOTO');self.assertEqual(r['n_analizados'],8)
+        self.assertTrue(r['graficas']['pregrado']);self.assertTrue(r['graficas']['doctoral'])
+        with zipfile.ZipFile(io.BytesIO(z)) as f: self.assertIn('pregrado/reporte.html',f.namelist())
+    def test_relativizacion_robusta_no_comprime(self):
+        # Con n=20 el P95 lineal interpola hacia el extremo (68); se usa n=100 para que el valor extremo caiga fuera de P95.
+        x=pd.DataFrame({'E2':list(range(1,100))+[10000]});esp={'E2':('economica',1)}
+        z0,_=normalizar(x,esp);self.assertLess(z0.E2.iloc[98],0.02)
+        z1,p=normalizar(x,esp,'robusta');self.assertGreater(z1.E2.iloc[98],0.9)
+        self.assertGreaterEqual(p.iloc[0].n_recortados_sup,1);self.assertEqual(p.iloc[0].maximo_observado,10000)
+        self.assertEqual(p.iloc[0].metodo,'robusta')
+    def test_escala_fija_mantiene_ordinal_constante(self):
+        x=pd.DataFrame({'S2':[1,1,1,1]});esp={'S2':('social',1)}
+        _,p=normalizar(x,esp,'robusta');self.assertFalse(bool(p.iloc[0].activo))
+        z,p=normalizar(x,esp,'escala_fija');self.assertTrue(bool(p.iloc[0].activo));self.assertTrue((z.S2==.5).all())
+        with self.assertRaises(ErrorDatos): normalizar(pd.DataFrame({'S2':[1,3]}),esp,'escala_fija')
+    def test_demo_variantes_y_valores_extremos(self):
+        r,z=ejecutar_archivo((ROOT/'demo/base_ficticia.json').read_bytes(),'demo.json',demo=True)
+        with zipfile.ZipFile(io.BytesIO(z)) as f:
+            res=pd.read_csv(f.open('pregrado/sensibilidad_relativizacion_resumen.csv'))
+            self.assertEqual(sorted(res.variante),['escala_fija','minmax','robusta'])
+            self.assertTrue((res.n_IS==115).all())
+            self.assertIn('pregrado/valores_extremos.csv',f.namelist());self.assertIn('pregrado/sensibilidad_relativizacion.csv',f.namelist())
+            self.assertIn('Sensibilidad a la relativización',f.read('pregrado/reporte.html').decode('utf-8'))
+            e=json.loads(f.read('doctoral/ejecucion.json'));self.assertEqual(e['version_app'],VERSION);self.assertEqual(VERSION,'0.6.0')
+            self.assertIn('combinado',e['huella_codigo']);self.assertIn('comun.py',e['huella_codigo'])
+            cr=pd.read_csv(f.open('doctoral/calidad_recuerdo.csv'));self.assertIn('desfase_media_meses',cr.columns)
+            self.assertIn('bf_usd|con_registros',pd.read_csv(f.open('doctoral/sensibilidad.csv')).variable.tolist())
+    def test_mezcla_simulacion_con_piloto(self):
+        t=self._piloto();e=t['encuesta'].copy();e.loc[:1,'tipo_levantamiento']='SIMULACION';e.loc[:1,'id_hogar']=['SIM_1','SIM_2']
+        borrados=set(e.loc[:1,'_index']);t['encuesta']=e
+        d,a=adaptar_kobo(t);self.assertEqual(len(d['Hogares']),6)
+        self.assertFalse(any(x['id_hogar'].startswith('SIM') for x in d['Hogares']+d['Certificaciones']))
+        self.assertEqual(d['Metadatos'][1]['valor'],'PILOTO');self.assertEqual(len([x for x in a if x['campo']=='tipo_levantamiento']),2)
+        self.assertFalse(set(t['certificaciones']._parent_index)<=borrados)
+        t2=self._piloto();t2['encuesta'].loc[0,'tipo_levantamiento']='CAMPO'
+        with self.assertRaises(ErrorDatos): adaptar_kobo(t2)
+    def test_c1_con_certificado_parcial_importa_con_aviso(self):
+        t=fixture();c=t['certificaciones'];e=t['encuesta']
+        c1=e[e.grupo_cert=='C1']._index.iloc[0];fila=c[c._parent_index==c1].iloc[[0]].copy()
+        fila['esquema_nombre']='OTRO';fila['cert_anual']='0';fila['cert_todo']='0'
+        t['certificaciones']=pd.concat([c,fila],ignore_index=True);e.loc[e._index==c1,'n_certificados']=str((t['certificaciones']._parent_index==c1).sum())
+        d,a=adaptar_kobo(t);self.assertTrue(any('parcial' in x['mensaje'] for x in a))
+        c=t['certificaciones'];c.loc[c._parent_index==c1,'cert_anual']='0'
+        with self.assertRaises(ErrorDatos): adaptar_kobo(t)
+    def test_exportacion_vacia_y_con_etiquetas(self):
+        with self.assertRaisesRegex(ErrorDatos,'no contiene entrevistas'): adaptar_kobo({'encuesta':pd.DataFrame(columns=['id_hogar','consiente'])})
+        with self.assertRaisesRegex(ErrorDatos,'Valores y encabezados XML'): adaptar_kobo({'encuesta':pd.DataFrame({'Código del hogar':['A'],'¿Acepta participar?':['Sí']})})
+    def test_desfase_de_recuerdo(self):
+        t=fixture();t['encuesta']['fecha']='2026-12-02'
+        with patch('aplicacion.pd.read_excel',return_value=t):
+            r,z=ejecutar_archivo(b'fixture desfase','desfase.xlsx')
+        with zipfile.ZipFile(io.BytesIO(z)) as f:
+            d=pd.read_csv(f.open('doctoral/indicadores_hogares.csv'))
+            self.assertAlmostEqual(d.desfase_meses.iloc[0],32/30.4375,places=6);self.assertAlmostEqual(d.desfase_meses.iloc[0],1.05,delta=0.05)
+            self.assertIn('doctoral/calidad_recuerdo.csv',f.namelist())
+    def test_fecha_desde_marcas_de_kobo(self):
+        t=fixture();t['encuesta']['fecha']='';t['encuesta']['today']='2026-12-05';d,_=adaptar_kobo(t)
+        self.assertEqual(d['Hogares'][0]['fecha'],'2026-12-05')
 
 if __name__=='__main__': unittest.main()

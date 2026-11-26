@@ -15,6 +15,8 @@ WELCH = "Welch, B. L. (1947). The generalization of ‘Student’s’ problem wh
 HOLM = "Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics, 6*, 65–70. https://www.jstor.org/stable/4615733"
 HC3 = "Long, J. S., y Ervin, L. H. (2000). Using heteroscedasticity consistent standard errors in the linear regression model. *The American Statistician, 54*, 217–224. https://doi.org/10.1080/00031305.2000.10474549"
 SARANDON = "Sarandón, S. J., y Flores, C. C. (2009). Evaluación de la sustentabilidad en agroecosistemas: Una propuesta metodológica. *Agroecología, 4*, 19–28. https://revistas.um.es/agroecologia/article/view/117131"
+# REVISAR cita: verificación bibliográfica en curso.
+OECD = "OECD, & Joint Research Centre-European Commission. (2008). *Handbook on constructing composite indicators: Methodology and user guide*. OECD Publishing. https://doi.org/10.1787/9789264043466-en"
 PACHAY = "Pachay Delgado, L. E. (2024). *Sostenibilidad de territorios rurales cafeteros del cantón Santa Ana Manabí, Ecuador* [Tesis de maestría, Universidad Técnica de Manabí]."
 SEPULVEDA = "Sepúlveda S., S., Chavarría Miranda, H., Rojas, P., y Brenes M., M. C. (2008). Metodología para estimar el nivel de desarrollo sostenible de territorios. En S. Sepúlveda S., *Biograma: metodología para estimar el nivel de desarrollo sostenible de territorios* (cap. II). Instituto Interamericano de Cooperación para la Agricultura. ISBN 978-92-9039-872-1. https://eco.mdp.edu.ar/cendocu/repositorio/00661.pdf"
 SELLARE = "Sellare, J., Meemken, E.-M., Kouamé, C., y Qaim, M. (2020). Do sustainability standards benefit smallholder farmers also when accounting for cooperative effects? Evidence from Côte d’Ivoire. *American Journal of Agricultural Economics, 102*, 681–695. https://doi.org/10.1002/ajae.12015"
@@ -65,22 +67,30 @@ def cabecera(tesis, apartado, resultado):
     return f'# {apartado}\n\n{TITULOS[tesis]} · Fortaleza del Valle\n\n{marca}\n\n'
 
 
+NOMBRES_VARIANTE = {'minmax': 'el mínimo-máximo clásico de Sepúlveda et al. (2008)', 'robusta': 'la relativización robusta con percentiles', 'escala_fija': 'la escala fija con límites teóricos'}
+
+
 def relativizacion_texto(pc):
     """Describe el método de relativización realmente configurado."""
     rel = pc['relativizacion']; metodo = rel['metodo']
-    p_inf, p_sup = (numero(q * 100, 0) for q in rel['percentiles'])
+    p_inf, p_sup = (f'P{numero(q * 100, 0)}' for q in rel['percentiles'])
     continuos = ', '.join(rel['indicadores_continuos'])
+    nmin = rel.get('n_min_percentiles', 21)
     base = ('Cada indicador se llevó a una escala de 0 a 1 con límites mínimo (m) y máximo (M) comunes a todos los hogares elegibles de todos los grupos. '
             'Para indicadores de sentido favorable creciente se usó (x − m)/(M − m) y para los de sentido decreciente (M − x)/(M − m) (Sepúlveda et al., 2008, pp. 33–34). ')
-    if metodo == 'robusta':
+    fallback = (f'Si {p_inf} y {p_sup} coincidían o el indicador tenía menos de {nmin} valores válidos, se usaron el mínimo y máximo observados. ')
+    if metodo in ('robusta', 'escala_fija'):
+        resto = ('En los indicadores ordinales y de conteo se usó el mínimo y máximo observados. ' if metodo == 'robusta'
+                 else 'En los indicadores ordinales y de conteo se usaron los límites teóricos de cada escala. ')
+        # REVISAR cita: OECD y JRC (2008), verificación en curso.
         base += (f'En los indicadores continuos ({continuos}) los límites fueron los percentiles {p_inf} y {p_sup} de la muestra conjunta y los valores fuera de ese rango se recortaron a esos límites, '
-                 'para que un hogar extremo no comprima al resto. En los indicadores ordinales y de conteo se usó el mínimo y máximo observados. ')
-    elif metodo == 'escala_fija':
-        base += (f'En los indicadores ordinales y de conteo se usaron los límites teóricos de cada escala y en los continuos ({continuos}) los percentiles {p_inf} y {p_sup} con recorte. ')
+                 'para que un hogar extremo no comprima al resto, siguiendo las recomendaciones sobre tratamiento de valores atípicos antes de la normalización '
+                 'del manual de indicadores compuestos (OECD y JRC, 2008). ' + resto + fallback)
     else:
         base += 'Se usaron el mínimo y máximo observados de cada indicador, sin recorte. '
-    base += ('Se excluyeron del promedio los indicadores sin datos o constantes' + (' (con escala fija un indicador constante permanece activo)' if metodo == 'escala_fija' else '') + '. '
-             'Como análisis de sensibilidad se informaron el mínimo-máximo clásico de Sepúlveda et al. (2008) y la escala fija, sin cambiar el método principal. '
+    base += ('Se excluyeron del promedio los indicadores sin datos o constantes' + (' (con escala fija un indicador constante permanece activo)' if metodo == 'escala_fija' else '') + '. ')
+    otras = [NOMBRES_VARIANTE[m] for m in ('minmax', 'robusta', 'escala_fija') if m != metodo]
+    base += (f'Como análisis de sensibilidad se informaron {otras[0]} y {otras[1]}, sin cambiar el método principal. '
              'Las puntuaciones representan la posición relativa en la muestra de referencia.')
     return base
 
@@ -108,11 +118,13 @@ Se utilizó un cuestionario estructurado en KoboToolbox. El identificador de hog
     if r['etapa'] == 'PILOTO':
         comun += 'El piloto se procesó en modalidad descriptiva.\n\n'
     if tesis == 'doctoral':
-        especifico = """## Variables y análisis doctoral
+        especifico = f"""## Variables y análisis doctoral
 
 El resultado principal fue el beneficio familiar anual aportado por el SAF (USD/hogar/año). Se sumaron las ventas de cacao y otros productos del SAF, el autoconsumo valorado y la parte de la prima de certificación no incluida en las ventas. De ese total se restaron los costos operativos. La valoración del trabajo familiar se aplicó en un indicador separado. Cuando se conocía el monto de la prima pero se desconocía si estaba incluida en las ventas, se calcularon escenarios para los límites del beneficio familiar.
 
 Se calcularon medias, desviaciones estándar, medianas, cuartiles y tamaños válidos por grupo para los resultados económicos, y frecuencias por categoría para las variables sociales y de gestión. La diferencia se definió como la media de C1 menos la media de C0.
+
+Como el periodo de referencia es fijo y las entrevistas son posteriores a su cierre, se calculó el desfase de recuerdo en meses entre el cierre del periodo y la fecha de entrevista, y se resumió por grupo junto con la fuente de los montos (tabla de calidad del recuerdo). Como sensibilidad del beneficio familiar se repitió la comparación de medias restringida a entrevistas con desfase de {cfg.get('recuerdo_max_meses', 6)} meses o menos y a hogares con fuente económica de registros o mixta.
 
 La comparación se planteó a nivel de hogar. La afiliación organizativa y la certificación son características que pueden coincidir en el sector cacaotero, por lo que el contraste se interpreta en el contexto de la organización estudiada (Sellare et al., 2020).
 
@@ -138,7 +150,7 @@ El índice global requirió las tres dimensiones y usó estas ponderaciones ({pe
 El Biograma general compara las medias de C0 y C1 con un eje por indicador normalizado activo. Los ejes se agrupan en las dimensiones económica, ecológica y social. La escala común va de 0 a 1 y se informa cuántos hogares aportaron datos válidos a cada media. Las telarañas por dimensión permiten examinar los indicadores de cada grupo de ejes. El índice global se presenta por separado como medida de síntesis.
 
 """
-        fuentes = (SARANDON, SEPULVEDA, PACHAY, WELCH, HOLM)
+        fuentes = (SARANDON, SEPULVEDA, PACHAY, OECD, WELCH, HOLM)  # REVISAR cita (OECD)
     if r['diseno'] == 'aleatorio_simple_independiente':
         especifico += 'La comparación de medias se realizó con la prueba bilateral de Welch e intervalos de confianza del 95 % (Welch, 1947). Se aplicó el ajuste de Holm a las familias de contrastes (Holm, 1979).\n\n'
         if tesis == 'doctoral':
@@ -243,12 +255,19 @@ def resultados_discusion(tesis, r, comparaciones, sensibilidad=None):
         validas = [f for f in (sensibilidad or []) if valido(f.get('diferencia_media_IS_C1_C0'))]
         if validas:
             nombres_var = {'minmax': 'mínimo-máximo clásico', 'robusta': 'relativización robusta', 'escala_fija': 'escala fija'}
-            partes = '; '.join(f'{nombres_var.get(f["variante"], f["variante"])} {numero(f["diferencia_media_IS_C1_C0"], 3)}' for f in validas)
-            signos = {math.copysign(1, f['diferencia_media_IS_C1_C0']) for f in validas if f['diferencia_media_IS_C1_C0'] != 0}
-            cierre = 'El signo de la diferencia se mantuvo en las tres variantes.' if len(signos) <= 1 and len(validas) == 3 else (
-                'El signo de la diferencia no se mantuvo entre variantes.' if len(signos) > 1 else 'El signo de la diferencia se mantuvo en las variantes con índice calculable.')
+            partes = '; '.join(f'{nombres_var.get(f["variante"], f["variante"])} {numero(f["diferencia_media_IS_C1_C0"], 3)} (n = {f["n_IS"]})' for f in validas)
+            difs = [f['diferencia_media_IS_C1_C0'] for f in validas]
+            signos = {math.copysign(1, v) for v in difs if v != 0}
+            if not signos:
+                cierre = 'No hubo diferencia entre C1 y C0 en ninguna variante.'
+            elif len(signos) > 1:
+                cierre = 'El signo de la diferencia no se mantuvo entre variantes.'
+            else:
+                cierre = 'El signo de la diferencia se mantuvo en ' + ('las tres variantes.' if len(validas) == 3 else 'las variantes con índice calculable.')
+            if len({f['n_IS'] for f in validas}) > 1:
+                cierre += ' El número de hogares con índice calculable difiere entre variantes, por lo que las diferencias no se calcularon sobre los mismos hogares.'
             texto.append(f'Como sensibilidad a la relativización, la diferencia media del índice global C1 − C0 fue: {partes} (descriptiva, sin valor p). {cierre}')
-        discusion = ('La comparación describe el desempeño relativo respecto de los mínimos y máximos de los hogares analizados. '
+        discusion = ('La comparación describe el desempeño relativo respecto de los límites de relativización de los hogares analizados. '
                      'Las dimensiones deben interpretarse junto con la cobertura de sus indicadores. El índice con indicadores sociales '
                      'comunes permite examinar cuánto depende la comparación de la composición de esa dimensión. '
                      'Tennhardt et al. (2023) examinaron la relación entre factores de la cadena de valor y prácticas de manejo del cacao '

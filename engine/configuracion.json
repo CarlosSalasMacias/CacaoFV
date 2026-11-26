@@ -23,8 +23,7 @@
       ],
       "indicadores_continuos": [
         "E1",
-        "E2",
-        "A2"
+        "E2"
       ],
       "escalas_fijas": {
         "E3": [
@@ -79,7 +78,8 @@
           0,
           1
         ]
-      }
+      },
+      "n_min_percentiles": 21
     }
   },
   "recuerdo_max_meses": 6

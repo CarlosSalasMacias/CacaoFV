@@ -21,6 +21,7 @@ def welch(d,c,permitido=True):
            media_C1=np.mean(x) if len(x) else np.nan,diferencia_C1_C0=np.nan,ic95_inf=np.nan,ic95_sup=np.nan,
            t=np.nan,gl=np.nan,p=np.nan,estado="No estimable")
     if len(x) and len(y): r["diferencia_C1_C0"]=float(x.mean()-y.mean())
+    if min(len(x),len(y))==0: r["estado"]="No estimable: grupo vacío"; return r
     if not permitido: r["estado"]="Solo descripción: diseño no habilita inferencia simple"; return r
     if min(len(x),len(y))<2: return r
     a=x.var(ddof=1)/len(x); b=y.var(ddof=1)/len(y)
@@ -39,7 +40,11 @@ def calidad_recuerdo(d):
         filas.append(dict(grupo=g,n=n,n_con_fecha=len(f),desfase_media_meses=f.mean(),desfase_mediana_meses=f.median(),desfase_max_meses=f.max(),
                           pct_fuente_registro=pct(sub.fuente_economica=="REGISTRO"),pct_fuente_estimacion=pct(sub.fuente_economica=="ESTIMACION"),
                           pct_fuente_mixta=pct(sub.fuente_economica=="MIXTA"),pct_registro_econ_2=pct(sub.registro_econ==2)))
-    return pd.DataFrame(filas)
+    t=pd.DataFrame(filas); t["aviso"]=""
+    med=t.set_index("grupo").desfase_mediana_meses if len(t) else pd.Series(dtype=float)
+    if "C0" in med.index and "C1" in med.index and abs(med["C1"]-med["C0"])>3:
+        t["aviso"]="Mediana de desfase C1 − C0 mayor de 3 meses: el recuerdo difiere entre grupos"
+    return t
 
 def holm(t,col="p",dest="p_holm",mask=None):
     t=t.copy(); t[dest]=np.nan

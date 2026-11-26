@@ -69,7 +69,7 @@ def adaptar_kobo(hojas):
     if indices.ne('').any() and (indices.eq('').any() or indices.duplicated().any()):
         raise ErrorDatos('_index vacío o duplicado: no es posible vincular las hojas repetidas.')
     padres = dict(zip(indices,principal.id_hogar))
-    hogares=[]; estados=[]; certs=[]; ventas=[]; c1_ok=set()
+    hogares=[]; estados=[]; certs=[]; ventas=[]; c1_ok=set(); c1_parcial=[]
     for _,r in principal.iterrows():
         h={c:texto(r.get(c,'')) for c in CODIGOS}
         # El servidor identifica la cuenta que envió; no se usa para identificar al productor.
@@ -106,8 +106,8 @@ def adaptar_kobo(hojas):
                 if anual=='1' and anio and float(anio)>2025:
                     raise ErrorDatos(f'{id}: inicio de certificación posterior al inicio del periodo, pero declara cobertura anual.')
                 if h['grupo_cert']=='C1':
-                    if anual=='1' and todo=='1': c1_ok.add(id)
-                    else: avisos.append(dict(id_hogar=id,campo='certificacion',mensaje='Certificado incorporado o parcial dentro del periodo; el hogar sigue en C1 porque otro esquema cubre todo el SAF el año completo'))
+                    if anual=='1' and todo=='1' and h['area_saf_ha']!='': c1_ok.add(id)
+                    elif not (anual=='1' and todo=='1'): c1_parcial.append(id)
                 nombre=texto(r.get('esquema_nombre',''))
                 if not nombre: raise ErrorDatos(f'{id}: certificación sin nombre.')
                 certs.append(dict(id_hogar=id,esquema_id=nombre,norma_alcance=texto(r.get('norma_alcance','')),
@@ -123,8 +123,13 @@ def adaptar_kobo(hojas):
                     kg_por_unidad='1' if texto(r.get('venta_unidad',''))=='KG' else texto(r.get('venta_kg_unidad','')),
                     importe_usd=texto(r.get('venta_importe','')),fuente='KOBO'))
     for h in hogares:
+        if h['grupo_cert']=='C1' and h['id_hogar'] not in c1_ok and h['area_saf_ha']=='':
+            raise ErrorDatos(f"{h['id_hogar']}: C1 requiere la superficie del SAF para comprobar cobertura total.")
         if h['grupo_cert']=='C1' and h['id_hogar'] not in c1_ok:
             raise ErrorDatos(f"{h['id_hogar']}: C1 requiere al menos un certificado con cobertura anual y total. Revise su clasificación.")
+    for id in c1_parcial:
+        if id in c1_ok:
+            avisos.append(dict(id_hogar=id,campo='certificacion',mensaje='Certificado incorporado o parcial dentro del periodo; el hogar sigue en C1 porque otro esquema cubre todo el SAF el año completo'))
     for _,r in principal.iterrows():
         id=r.id_hogar
         for contador,lista in [('n_certificados',certs),('n_ventas',ventas)]:

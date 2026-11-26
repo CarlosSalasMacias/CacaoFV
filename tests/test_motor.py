@@ -146,7 +146,11 @@ class Motor(unittest.TestCase):
         t=self._piloto();self.assertEqual(len(t['encuesta']),8)
         with patch('aplicacion.pd.read_excel',return_value=t):
             r,z=ejecutar_archivo(b'fixture piloto','piloto.xlsx')
-        r=json.loads(r);self.assertEqual(r['etapa'],'PILOTO');self.assertEqual(r['n_analizados'],8)
+        r=json.loads(r)
+        for ind in ('E1','E2'):
+            fila=next(x for x in r['relativizacion'] if x['indicador']==ind)
+            self.assertIn('n<21',fila['motivo']);self.assertEqual(fila['limite_inf'],fila['minimo_observado']);self.assertEqual(fila['n_recortados_sup'],0)
+        self.assertEqual(r['etapa'],'PILOTO');self.assertEqual(r['n_analizados'],8)
         self.assertTrue(r['graficas']['pregrado']);self.assertTrue(r['graficas']['doctoral'])
         with zipfile.ZipFile(io.BytesIO(z)) as f: self.assertIn('pregrado/reporte.html',f.namelist())
     def test_relativizacion_robusta_no_comprime(self):
@@ -156,6 +160,16 @@ class Motor(unittest.TestCase):
         z1,p=normalizar(x,esp,'robusta');self.assertGreater(z1.E2.iloc[98],0.9)
         self.assertGreaterEqual(p.iloc[0].n_recortados_sup,1);self.assertEqual(p.iloc[0].maximo_observado,10000)
         self.assertEqual(p.iloc[0].metodo,'robusta')
+    def test_a2_conserva_gradacion(self):
+        x=pd.DataFrame({'A2':[0]*114+[1,2,3,4,5,6]});esp={'A2':('ecologica',-1)}
+        z,p=normalizar(x,esp,'robusta');self.assertEqual(z.A2.nunique(),7);self.assertEqual(p.iloc[0].n_recortados_sup,0)
+    def test_welch_grupo_vacio(self):
+        from analisis_doctoral import welch
+        d=pd.DataFrame({'grupo_cert':['C1','C1'],'bf_usd':[1.,2.]})
+        self.assertEqual(welch(d,'bf_usd',False)['estado'],'No estimable: grupo vacío')
+    def test_c1_sin_area_saf(self):
+        t=fixture();e=t['encuesta'];c1=e[e.grupo_cert=='C1'].index[0];e.loc[c1,'area_saf_ha']=''
+        with self.assertRaisesRegex(ErrorDatos,'superficie del SAF'): adaptar_kobo(t)
     def test_escala_fija_mantiene_ordinal_constante(self):
         x=pd.DataFrame({'S2':[1,1,1,1]});esp={'S2':('social',1)}
         _,p=normalizar(x,esp,'robusta');self.assertFalse(bool(p.iloc[0].activo))

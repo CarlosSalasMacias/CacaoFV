@@ -44,7 +44,9 @@ def normalizar(x,espec,metodo="minmax",rel=None):
         v=x[c]; omin=v.min(); omax=v.max(); n=int(v.notna().sum()); motivo=""; ninf=nsup=0
         m,M=omin,omax; vv=v
         if metodo!="minmax" and c in rel["indicadores_continuos"]:
-            if n:
+            nmin=rel.get("n_min_percentiles",21)
+            if 0<n<nmin: motivo=f"n<{nmin}: percentiles no estimables con estabilidad; se usa mín-máx"
+            elif n:
                 m,M=[float(v.quantile(q)) for q in rel["percentiles"]]
                 if m==M and omin<omax: m,M=omin,omax; motivo="Percentiles coinciden: se usaron mínimo y máximo observados"
                 ninf=int((v<m).sum()); nsup=int((v>M).sum()); vv=v.clip(m,M)
@@ -80,6 +82,16 @@ def dimensiones(z,param,na,cfg):
     resultado["IS_comun"]=resultado.economica*pesos["economica"]+resultado.ecologica*pesos["ecologica"]+resultado.social_comun*pesos["social"]
     return resultado
 
+NOMBRES_METODO={"minmax":"min-máx clásico de Sepúlveda et al., 2008","robusta":"robusta con percentiles","escala_fija":"escala fija"}
+
+def nota_metodo(rel,principal):
+    """Frase del reporte construida desde la configuración."""
+    p_inf,p_sup=[f"P{q*100:g}" for q in rel["percentiles"]]; cont=", ".join(rel["indicadores_continuos"]); nmin=rel.get("n_min_percentiles",21)
+    if principal=="minmax": return "Método principal de relativización: min-máx clásico; todos los indicadores usan el mínimo y máximo observados, sin recorte."
+    ordinales="los ordinales y conteos usan los límites teóricos de cada escala" if principal=="escala_fija" else "los ordinales y conteos usan el mínimo y máximo observados"
+    return (f"Método principal de relativización: {NOMBRES_METODO[principal]}. Los continuos ({cont}) usan límites {p_inf}–{p_sup} y se recortan a ese rango; {ordinales}. "
+            f"Si {p_inf} y {p_sup} coinciden o el indicador tiene menos de {nmin} valores válidos, se usan el mínimo y máximo observados.")
+
 def sensibilidad(calculos,principal):
     """Compara las variantes de relativización; descriptivo, sin valores p."""
     filas=[];resumen=[];ref=calculos[principal]["IS"]; clase_ref=calculos[principal]["clase_relativa"].astype(object)
@@ -105,7 +117,7 @@ def valores_extremos(d,x,param_robusta):
         for lado,mask in (("inferior",v<r.limite_inf),("superior",v>r.limite_sup)):
             for i in v.index[mask.fillna(False)]:
                 filas.append(dict(id_hogar=d.at[i,"id_hogar"],grupo_cert=d.at[i,"grupo_cert"],variable=r.indicador,valor=v[i],
-                                  limite_inf=r.limite_inf,limite_sup=r.limite_sup,criterio=f"recorte percentil robusto, lado {lado}"))
+                                  limite_inf=r.limite_inf,limite_sup=r.limite_sup,criterio=f"Recorte por percentil P5–P95 (no implica error; revisar solo si también es extremo por 3·IQR); lado {lado}"))
     for c in CRUDOS_EXTREMOS:
         if c not in d: continue
         v=d[c].dropna()
@@ -171,9 +183,9 @@ def ejecutar(entrada,salida):
     reporte(out,"Sostenibilidad por relativización conjunta",md,[("Resumen de dimensiones e índices",pd.DataFrame(resumen)),("Comparación C1 frente a C0",comparaciones),("Referencias comunes de relativización",param),
                                                               ("Sensibilidad a la relativización: resumen",sens_resumen),("Sensibilidad a la relativización: índices por grupo",sens),
                                                               ("Valores extremos para revisar digitación",extremos)],
-            [f"Método principal de relativización: {principal}. Los continuos E1, E2 y A2 usan límites P5–P95 y se recortan a ese rango; los ordinales y conteos usan el mínimo y máximo observados.",
+            [nota_metodo(rel,principal),
              "Límites calculados sobre todos los hogares elegibles del archivo, incluidos C2/C3, una sola vez; nunca por grupo de certificación.",
-             "El min-máx clásico (Sepúlveda et al., 2008) y la escala fija se informan solo como sensibilidad. Las diferencias C1−C0 por variante son descriptivas y no llevan valor p.",
+             "Variantes de sensibilidad ("+", ".join(NOMBRES_METODO[m] for m in METODOS if m!=principal)+"): se informan solo como sensibilidad; las diferencias C1−C0 por variante son descriptivas y no llevan valor p.",
              "La tabla de valores extremos sirve para revisar digitación en el origen; no corrige, excluye ni modifica ningún dato.",
              "Índices relativos a esta muestra. Uno no acredita sostenibilidad absoluta; una etiqueta baja no demuestra colapso.",
              "Con min-máx o percentiles, los indicadores constantes se excluyen para todos los hogares. Con escala fija un indicador constante sigue activo. Si desaparece una dimensión, no se calcula IS.",

@@ -26,13 +26,37 @@ def crudos(d):
     x["S4"]=d.transp_dific; x["S5"]=d.decision_part; x["S6"]=d.satisf_saf
     return x
 
-def normalizar(x,espec):
+METODOS=("minmax","robusta","escala_fija")
+CLASES=["<0.2","0.2 a <0.4","0.4 a <0.6","0.6 a <0.8","0.8 a 1"]
+CRUDOS_EXTREMOS=["vc_usd","vo_alim_usd","vo_otro_usd","ac_alim_usd","ac_otro_usd","cc_ins_usd","cc_moc_usd","cc_trans_usd",
+                 "cc_cert_usd","cc_otros_usd","bf_usd","area_saf_ha","dias_fam_decl","n_aplic_plag"]
+
+def normalizar(x,espec,metodo="minmax",rel=None):
+    """Lleva cada indicador a 0-1 sobre todos los hogares elegibles conjuntos (nunca por grupo).
+    minmax: mínimo y máximo muestrales (Sepúlveda et al., 2008).
+    robusta: igual, pero los indicadores continuos usan los percentiles de rel['percentiles'] y se recortan a ese rango.
+    escala_fija: ordinales y conteos con los límites teóricos de rel['escalas_fijas']; continuos como en robusta.
+      Con escala fija un indicador constante en la muestra NO se excluye (M>m por definición); solo se excluye si no hay datos."""
+    if metodo not in METODOS: raise ErrorDatos(f"Método de relativización desconocido: {metodo}")
+    if metodo!="minmax" and rel is None: rel=config()["pregrado"]["relativizacion"]
     z=pd.DataFrame(index=x.index); parametros=[]
     for c,(dim,signo) in espec.items():
-        m=x[c].min(); M=x[c].max(); activo=bool(pd.notna(m) and pd.notna(M) and M>m)
-        parametros.append(dict(indicador=c,dimension=dim,direccion=signo,minimo=m,maximo=M,n_valido=int(x[c].notna().sum()),activo=activo,
-                               motivo="" if activo else "Sin datos o constante: excluido globalmente"))
-        z[c]=(x[c]-m)/(M-m) if activo and signo==1 else ((M-x[c])/(M-m) if activo else np.nan)
+        v=x[c]; omin=v.min(); omax=v.max(); n=int(v.notna().sum()); motivo=""; ninf=nsup=0
+        m,M=omin,omax; vv=v
+        if metodo!="minmax" and c in rel["indicadores_continuos"]:
+            if n:
+                m,M=[float(v.quantile(q)) for q in rel["percentiles"]]
+                if m==M and omin<omax: m,M=omin,omax; motivo="Percentiles coinciden: se usaron mínimo y máximo observados"
+                ninf=int((v<m).sum()); nsup=int((v>M).sum()); vv=v.clip(m,M)
+        elif metodo=="escala_fija" and c in rel["escalas_fijas"]:
+            m,M=rel["escalas_fijas"][c]
+            if n and (omin<m or omax>M): raise ErrorDatos(f"{c}: valores fuera de la escala fija [{m}, {M}]")
+        activo=bool(pd.notna(m) and pd.notna(M) and M>m and n>0)
+        if not activo: motivo="Sin datos o constante: excluido globalmente"
+        parametros.append(dict(indicador=c,dimension=dim,direccion=signo,minimo=m,maximo=M,n_valido=n,activo=activo,motivo=motivo,
+                               metodo=metodo,minimo_observado=omin,maximo_observado=omax,limite_inf=m,limite_sup=M,
+                               n_recortados_inf=ninf,n_recortados_sup=nsup))
+        z[c]=(vv-m)/(M-m) if activo and signo==1 else ((M-vv)/(M-m) if activo else np.nan)
     return z,pd.DataFrame(parametros)
 
 def dimensiones(z,param,na,cfg):
@@ -56,6 +80,44 @@ def dimensiones(z,param,na,cfg):
     resultado["IS_comun"]=resultado.economica*pesos["economica"]+resultado.ecologica*pesos["ecologica"]+resultado.social_comun*pesos["social"]
     return resultado
 
+def sensibilidad(calculos,principal):
+    """Compara las variantes de relativización; descriptivo, sin valores p."""
+    filas=[];resumen=[];ref=calculos[principal]["IS"]; clase_ref=calculos[principal]["clase_relativa"].astype(object)
+    for metodo,ind in calculos.items():
+        for g,sub in ind.groupby("grupo_cert"):
+            for c in ["economica","ecologica","social","IS"]:
+                a=sub[c].dropna();filas.append(dict(variante=metodo,grupo=g,indice=c,n=len(a),media=a.mean(),mediana=a.median()))
+        m1=ind.loc[ind.grupo_cert=="C1","IS"].dropna();m0=ind.loc[ind.grupo_cert=="C0","IS"].dropna()
+        par=pd.concat([ind.IS,ref],axis=1,keys=["a","b"]).dropna()
+        rho=par.a.corr(par.b,method="spearman") if len(par)>=3 else np.nan
+        cambia=int((ind.clase_relativa.astype(object).fillna("NC")!=clase_ref.fillna("NC")).sum())
+        resumen.append(dict(variante=metodo,n_IS=int(ind.IS.notna().sum()),
+            diferencia_media_IS_C1_C0=float(m1.mean()-m0.mean()) if len(m1) and len(m0) else np.nan,
+            rho_spearman_IS_vs_principal=rho,n_hogares_cambian_clase=cambia))
+    return pd.DataFrame(filas),pd.DataFrame(resumen)
+
+def valores_extremos(d,x,param_robusta):
+    """Lista valores para revisar digitación; no corrige ni excluye nada."""
+    filas=[]
+    for r in param_robusta.itertuples():
+        if r.indicador not in x or r.n_recortados_inf+r.n_recortados_sup==0: continue
+        v=x[r.indicador]
+        for lado,mask in (("inferior",v<r.limite_inf),("superior",v>r.limite_sup)):
+            for i in v.index[mask.fillna(False)]:
+                filas.append(dict(id_hogar=d.at[i,"id_hogar"],grupo_cert=d.at[i,"grupo_cert"],variable=r.indicador,valor=v[i],
+                                  limite_inf=r.limite_inf,limite_sup=r.limite_sup,criterio=f"recorte percentil robusto, lado {lado}"))
+    for c in CRUDOS_EXTREMOS:
+        if c not in d: continue
+        v=d[c].dropna()
+        if len(v)<5: continue
+        q1,q3=v.quantile(.25),v.quantile(.75); iqr=q3-q1
+        if iqr==0: continue  # con IQR nulo los límites no discriminan; evita marcar todo valor distinto de la moda
+        lo,hi=q1-3*iqr,q3+3*iqr
+        for i in v.index[(v<lo)|(v>hi)]:
+            filas.append(dict(id_hogar=d.at[i,"id_hogar"],grupo_cert=d.at[i,"grupo_cert"],variable=c,valor=v[i],limite_inf=lo,limite_sup=hi,
+                              criterio="fuera de Q1-3*IQR y Q3+3*IQR"))
+    return pd.DataFrame(filas,columns=["id_hogar","grupo_cert","variable","valor","limite_inf","limite_sup","criterio"])
+
 def ejecutar(entrada,salida):
     out=Path(salida);cfg=config(); d,estados,md=cargar(entrada,out); x=crudos(d); espec=ESPEC.copy()
     if cfg["pregrado"]["incluir_agua"]:
@@ -67,7 +129,6 @@ def ejecutar(entrada,salida):
             vals=[row[f"agua_{j}"] for j in pert]
             valores.append(np.mean(vals) if vals and all(pd.notna(v) for v in vals) and ap.loc[i].notna().all() else np.nan)
         x["A5"]=valores;espec["A5"]=("ecologica",1)
-    z,param=normalizar(x,espec)
     # Solo NA estructural reduce el denominador. NS/NR/vacío no lo reducen.
     na=pd.DataFrame(False,index=d.index,columns=x.columns)
     mapa={"salud_acceso":"S2","escuela_asist":"S3","decision_part":"S5"}
@@ -76,9 +137,13 @@ def ejecutar(entrada,salida):
             na.loc[d.index[d.id_hogar==r.id_hogar],mapa[r.campo]]=True
     if "A5" in x:
         na["A5"]=d[[f"agua_aplica_{i}" for i in (1,2,3)]].eq(0).all(axis=1)
-    indices=dimensiones(z,param,na,cfg["pregrado"])
-    indices.insert(0,"grupo_cert",d.grupo_cert);indices.insert(0,"id_hogar",d.id_hogar)
-    indices["clase_relativa"]=pd.cut(indices.IS,bins=[-1e-10,.2,.4,.6,.8,1.0000001],labels=["<0.2","0.2 a <0.4","0.4 a <0.6","0.6 a <0.8","0.8 a 1"],right=False)
+    rel=cfg["pregrado"]["relativizacion"]; principal=rel["metodo"]
+    def calcular(metodo):
+        z,param=normalizar(x,espec,metodo,rel); ind=dimensiones(z,param,na,cfg["pregrado"])
+        ind.insert(0,"grupo_cert",d.grupo_cert);ind.insert(0,"id_hogar",d.id_hogar)
+        ind["clase_relativa"]=pd.cut(ind.IS,bins=[-1e-10,.2,.4,.6,.8,1.0000001],labels=CLASES,right=False)
+        return z,param,ind
+    z,param,indices=calcular(principal)
     resumen=[]
     for g,s in indices.groupby("grupo_cert"):
         for c in ["economica","ecologica","social","IS","social_comun","IS_comun"]:
@@ -95,13 +160,23 @@ def ejecutar(entrada,salida):
         for c in activos:
             valores=z.loc[s.index,c].dropna()
             resumen_normalizados.append(dict(grupo=g,indice=c,n=len(valores),media=valores.mean()))
-    for name,t in {"indicadores_crudos_normalizados":detalle,"parametros_relativizacion":param,"indices_hogares":indices,
+    calculos={m:(calcular(m)[2] if m!=principal else indices) for m in METODOS}
+    sens,sens_resumen=sensibilidad(calculos,principal)
+    param_rob=param if principal=="robusta" else normalizar(x,espec,"robusta",rel)[1]
+    extremos=valores_extremos(d,x,param_rob)
+    for name,t in {"sensibilidad_relativizacion":sens,"sensibilidad_relativizacion_resumen":sens_resumen,"valores_extremos":extremos,
+                   "indicadores_crudos_normalizados":detalle,"parametros_relativizacion":param,"indices_hogares":indices,
                    "resumen_indices":pd.DataFrame(resumen),"comparaciones_indices":comparaciones,"cobertura_indicadores":pd.DataFrame(cobertura),
                    "resumen_indicadores_normalizados":pd.DataFrame(resumen_normalizados,columns=['grupo','indice','n','media'])}.items(): guardar(t,out/(name+".csv"))
-    reporte(out,"Sostenibilidad por relativización conjunta",md,[("Resumen de dimensiones e índices",pd.DataFrame(resumen)),("Comparación C1 frente a C0",comparaciones),("Referencias comunes de relativización",param)],
-            ["Mínimos y máximos se calculan sobre todos los hogares elegibles del archivo, incluidos C2/C3, una sola vez; nunca por grupo de certificación.",
+    reporte(out,"Sostenibilidad por relativización conjunta",md,[("Resumen de dimensiones e índices",pd.DataFrame(resumen)),("Comparación C1 frente a C0",comparaciones),("Referencias comunes de relativización",param),
+                                                              ("Sensibilidad a la relativización: resumen",sens_resumen),("Sensibilidad a la relativización: índices por grupo",sens),
+                                                              ("Valores extremos para revisar digitación",extremos)],
+            [f"Método principal de relativización: {principal}. Los continuos E1, E2 y A2 usan límites P5–P95 y se recortan a ese rango; los ordinales y conteos usan el mínimo y máximo observados.",
+             "Límites calculados sobre todos los hogares elegibles del archivo, incluidos C2/C3, una sola vez; nunca por grupo de certificación.",
+             "El min-máx clásico (Sepúlveda et al., 2008) y la escala fija se informan solo como sensibilidad. Las diferencias C1−C0 por variante son descriptivas y no llevan valor p.",
+             "La tabla de valores extremos sirve para revisar digitación en el origen; no corrige, excluye ni modifica ningún dato.",
              "Índices relativos a esta muestra. Uno no acredita sostenibilidad absoluta; una etiqueta baja no demuestra colapso.",
-             "Los indicadores constantes se excluyen para todos los hogares. Si desaparece una dimensión, no se calcula IS.",
+             "Con min-máx o percentiles, los indicadores constantes se excluyen para todos los hogares. Con escala fija un indicador constante sigue activo. Si desaparece una dimensión, no se calcula IS.",
              "Cobertura mínima por dimensión 80% de indicadores aplicables; social exige además cuatro válidos. NS y NR no son NA.",
              "IS_comun usa la dimensión social común S1 S4 S6 como sensibilidad; no reemplaza silenciosamente el IS principal.",
              "La certificación no otorga puntos. Los mismos indicadores y referencias se aplican a C0 y C1.",

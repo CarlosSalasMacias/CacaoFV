@@ -65,6 +65,26 @@ def cabecera(tesis, apartado, resultado):
     return f'# {apartado}\n\n{TITULOS[tesis]} · Fortaleza del Valle\n\n{marca}\n\n'
 
 
+def relativizacion_texto(pc):
+    """Describe el método de relativización realmente configurado."""
+    rel = pc['relativizacion']; metodo = rel['metodo']
+    p_inf, p_sup = (numero(q * 100, 0) for q in rel['percentiles'])
+    continuos = ', '.join(rel['indicadores_continuos'])
+    base = ('Cada indicador se llevó a una escala de 0 a 1 con límites mínimo (m) y máximo (M) comunes a todos los hogares elegibles de todos los grupos. '
+            'Para indicadores de sentido favorable creciente se usó (x − m)/(M − m) y para los de sentido decreciente (M − x)/(M − m) (Sepúlveda et al., 2008, pp. 33–34). ')
+    if metodo == 'robusta':
+        base += (f'En los indicadores continuos ({continuos}) los límites fueron los percentiles {p_inf} y {p_sup} de la muestra conjunta y los valores fuera de ese rango se recortaron a esos límites, '
+                 'para que un hogar extremo no comprima al resto. En los indicadores ordinales y de conteo se usó el mínimo y máximo observados. ')
+    elif metodo == 'escala_fija':
+        base += (f'En los indicadores ordinales y de conteo se usaron los límites teóricos de cada escala y en los continuos ({continuos}) los percentiles {p_inf} y {p_sup} con recorte. ')
+    else:
+        base += 'Se usaron el mínimo y máximo observados de cada indicador, sin recorte. '
+    base += ('Se excluyeron del promedio los indicadores sin datos o constantes' + (' (con escala fija un indicador constante permanece activo)' if metodo == 'escala_fija' else '') + '. '
+             'Como análisis de sensibilidad se informaron el mínimo-máximo clásico de Sepúlveda et al. (2008) y la escala fija, sin cambiar el método principal. '
+             'Las puntuaciones representan la posición relativa en la muestra de referencia.')
+    return base
+
+
 def metodologia(tesis, r, meta, ejecucion):
     cfg = ejecucion['configuracion']
     versiones = ejecucion['versiones']
@@ -101,6 +121,7 @@ La comparación se planteó a nivel de hogar. La afiliación organizativa y la c
     else:
         pc = cfg['pregrado']
         pesos = ', '.join(f"{NOMBRES[k].lower()} {numero(v * 100)} %" for k, v in pc['pesos_dimensiones'].items())
+        texto_relativizacion = relativizacion_texto(pc)
         agua = 'Se incluyó el indicador de prácticas aplicables de agua.' if pc['incluir_agua'] else 'El indicador opcional de prácticas de agua quedó fuera del índice.'
         especifico = f"""## Indicadores y cálculo del índice
 
@@ -108,7 +129,7 @@ La evaluación mediante indicadores siguió el enfoque multidimensional de Saran
 
 La dimensión económica reunió la proporción de flujo de caja respecto del ingreso bruto con prima adicional, el beneficio por persona, el número de fuentes económicas positivas, el registro económico y la aplicación de apoyo técnico. La dimensión ecológica reunió el número de prácticas de manejo, la frecuencia de aplicaciones de plaguicidas, la conversión de bosque y la categoría de riqueza de especies arbóreas declarada. La dimensión social reunió continuidad alimentaria, acceso a salud, asistencia escolar, transporte, participación en decisiones y satisfacción con el aporte del SAF. {agua}
 
-Cada indicador se llevó a una escala de 0 a 1 con el mínimo (m) y máximo (M) observados entre los hogares elegibles de todos los grupos. Para indicadores de sentido favorable creciente se usó (x − m)/(M − m). Para los de sentido decreciente se usó (M − x)/(M − m) (Sepúlveda et al., 2008, pp. 33–34). Se excluyeron del promedio los indicadores constantes o sin valores válidos. Las puntuaciones representan la posición relativa en la muestra de referencia.
+{texto_relativizacion}
 
 Cada dimensión se calculó como el promedio de sus indicadores normalizados válidos, con una cobertura mínima del {numero(pc['min_cobertura'] * 100, 0)} % de los indicadores activos aplicables. La dimensión social requirió además al menos {pc['social_min_validos']} indicadores válidos. La inaplicabilidad estructural redujo el denominador en salud, escolaridad y participación en decisiones. Las respuestas desconocidas o ausentes mantuvieron el indicador en el denominador cuando era aplicable.
 
@@ -174,7 +195,7 @@ def tabla_contrastes(filas):
     return '\n'.join(lineas)
 
 
-def resultados_discusion(tesis, r, comparaciones):
+def resultados_discusion(tesis, r, comparaciones, sensibilidad=None):
     grupos = ', '.join(f'{k} (n = {v})' for k, v in sorted(r['grupos'].items()))
     base = f'Se analizaron {r["n_analizados"]} hogares elegibles distribuidos en {grupos}.'
     clave = 'bf_usd' if tesis == 'doctoral' else 'IS'
@@ -213,12 +234,20 @@ def resultados_discusion(tesis, r, comparaciones):
             brechas = ', '.join(f'{NOMBRES[f["variable"]].lower()} {numero(f["diferencia_C1_C0"], 3)}'
                                 for f in dimensiones)
             texto.append(f'Las diferencias de medias C1 − C0 por dimensión fueron {brechas}, en la escala de 0 a 1. Cada media se calculó con los hogares que tenían datos suficientes para esa dimensión.')
-        sensibilidad = next((f for f in filas if f['variable'] == 'IS_comun'), {})
-        if valido(sensibilidad.get('diferencia_C1_C0')):
+        is_comun = next((f for f in filas if f['variable'] == 'IS_comun'), {})
+        if valido(is_comun.get('diferencia_C1_C0')):
             texto.append('Al usar los indicadores sociales comunes, la diferencia de medias fue '
-                         f'{numero(sensibilidad["diferencia_C1_C0"], 3)} puntos '
-                         f'(C0, n = {sensibilidad["n_C0"]} y C1, n = {sensibilidad["n_C1"]}). '
+                         f'{numero(is_comun["diferencia_C1_C0"], 3)} puntos '
+                         f'(C0, n = {is_comun["n_C0"]} y C1, n = {is_comun["n_C1"]}). '
                          'Esta variante puede cambiar tanto los indicadores incluidos como los hogares con índice calculable.')
+        validas = [f for f in (sensibilidad or []) if valido(f.get('diferencia_media_IS_C1_C0'))]
+        if validas:
+            nombres_var = {'minmax': 'mínimo-máximo clásico', 'robusta': 'relativización robusta', 'escala_fija': 'escala fija'}
+            partes = '; '.join(f'{nombres_var.get(f["variante"], f["variante"])} {numero(f["diferencia_media_IS_C1_C0"], 3)}' for f in validas)
+            signos = {math.copysign(1, f['diferencia_media_IS_C1_C0']) for f in validas if f['diferencia_media_IS_C1_C0'] != 0}
+            cierre = 'El signo de la diferencia se mantuvo en las tres variantes.' if len(signos) <= 1 and len(validas) == 3 else (
+                'El signo de la diferencia no se mantuvo entre variantes.' if len(signos) > 1 else 'El signo de la diferencia se mantuvo en las variantes con índice calculable.')
+            texto.append(f'Como sensibilidad a la relativización, la diferencia media del índice global C1 − C0 fue: {partes} (descriptiva, sin valor p). {cierre}')
         discusion = ('La comparación describe el desempeño relativo respecto de los mínimos y máximos de los hogares analizados. '
                      'Las dimensiones deben interpretarse junto con la cobertura de sus indicadores. El índice con indicadores sociales '
                      'comunes permite examinar cuánto depende la comparación de la composición de esa dimensión. '
@@ -245,11 +274,11 @@ def resultados_discusion(tesis, r, comparaciones):
     return '\n\n'.join(parte.strip() for parte in texto) + '\n'
 
 
-def generar_documentos(resultado, meta, ejecucion, comparaciones):
+def generar_documentos(resultado, meta, ejecucion, comparaciones, sensibilidad=None):
     return {
         tesis: {
             'metodologia': metodologia(tesis, resultado, meta, ejecucion),
-            'resultados_discusion': resultados_discusion(tesis, resultado, comparaciones),
+            'resultados_discusion': resultados_discusion(tesis, resultado, comparaciones, sensibilidad),
         }
         for tesis in TITULOS
     }

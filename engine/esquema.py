@@ -104,7 +104,11 @@ CONFIG = {
     "modelo_min_n":40, "modelo_min_grupo":15,
     "pregrado":{"min_cobertura":0.8,"social_min_validos":4,
                 "pesos_dimensiones":{"economica":1/3,"ecologica":1/3,"social":1/3},
-                "incluir_agua":False},
+                "incluir_agua":False,
+                "relativizacion":{"metodo":"robusta","percentiles":[0.05,0.95],
+                    "indicadores_continuos":["E1","E2","A2"],
+                    "escalas_fijas":{"E3":[0,6],"E4":[0,2],"E5":[0,2],"A1":[0,4],"A3":[0,1],"A4":[0,3],
+                                     "S1":[0,3],"S2":[0,2],"S3":[0,2],"S4":[0,2],"S5":[0,2],"S6":[1,5],"A5":[0,1]}}},
 }
 
 if __name__ == "__main__":

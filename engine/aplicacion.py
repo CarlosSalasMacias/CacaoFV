@@ -149,13 +149,14 @@ def ejecutar_archivo(contenido, nombre, diseno='NO_DEFINIDO', demo=False):
         modelo=leer('doctoral/modelo_HC3.csv'),modelo_info=leer('doctoral/informacion_modelo.csv'),
         sostenibilidad=leer('pregrado/resumen_indices.csv'),relativizacion=leer('pregrado/parametros_relativizacion.csv'),
         cobertura=leer('pregrado/cobertura_indicadores.csv'),
+        sensibilidad_relativizacion=leer('pregrado/sensibilidad_relativizacion_resumen.csv'),
         avisos=avisos+leer('doctoral/avisos_validacion.csv'),
         n_analizados=len(leer('doctoral/indicadores_hogares.csv')),
         informes={n:(raiz/n/'reporte.html').read_text(encoding='utf-8') for n in ('doctoral','pregrado')})
     from redaccion import generar_documentos
     from graficas import generar_graficas
     ejecucion=json.loads((raiz/'doctoral'/'ejecucion.json').read_text(encoding='utf-8'))
-    result['documentos']=generar_documentos(result,md,ejecucion,leer('pregrado/comparaciones_indices.csv'))
+    result['documentos']=generar_documentos(result,md,ejecucion,leer('pregrado/comparaciones_indices.csv'),leer('pregrado/sensibilidad_relativizacion_resumen.csv'))
     result['graficas']=generar_graficas(raiz,etapa,leer('doctoral/resumen_por_grupo.csv'),result['sostenibilidad'],
                                         leer('pregrado/resumen_indicadores_normalizados.csv'))
     for tesis, apartados in result['documentos'].items():

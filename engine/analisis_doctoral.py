@@ -30,6 +30,17 @@ def welch(d,c,permitido=True):
     r.update(ic95_inf=r["diferencia_C1_C0"]-q*se,ic95_sup=r["diferencia_C1_C0"]+q*se,t=t,gl=gl,p=p,estado="Welch bilateral")
     return r
 
+def calidad_recuerdo(d):
+    """Desfase entre el cierre del periodo y la entrevista, y fuente de los montos, por grupo."""
+    filas=[]
+    for g,sub in d.groupby("grupo_cert"):
+        f=sub.desfase_meses.dropna(); n=len(sub)
+        pct=lambda mask:100*float(mask.sum())/n if n else np.nan
+        filas.append(dict(grupo=g,n=n,n_con_fecha=len(f),desfase_media_meses=f.mean(),desfase_mediana_meses=f.median(),desfase_max_meses=f.max(),
+                          pct_fuente_registro=pct(sub.fuente_economica=="REGISTRO"),pct_fuente_estimacion=pct(sub.fuente_economica=="ESTIMACION"),
+                          pct_fuente_mixta=pct(sub.fuente_economica=="MIXTA"),pct_registro_econ_2=pct(sub.registro_econ==2)))
+    return pd.DataFrame(filas)
+
 def holm(t,col="p",dest="p_holm",mask=None):
     t=t.copy(); t[dest]=np.nan
     ok=t[col].notna() if mask is None else t[col].notna()&mask
@@ -125,6 +136,11 @@ def ejecutar(entrada,salida):
     social,freq=sociales(base,permitido)
     coef,diag,modelo_info=modelo(d,permitido,cfg)
     sens=pd.DataFrame([welch(base,c,permitido) for c in ["cfp_usd","bf_kext_usd","bf_min_pago_usd","bf_max_pago_usd"]])
+    # Sensibilidad al desfase de recuerdo y a la calidad de la fuente (mismo contraste Welch de BF).
+    for nombre,mascara,unidad in [(f"bf_usd|desfase<={cfg['recuerdo_max_meses']}m",base.desfase_meses<=cfg["recuerdo_max_meses"],"USD/hogar/año"),
+                                  ("bf_usd|con_registros",base.fuente_economica.isin(["REGISTRO","MIXTA"]),"USD/hogar/año")]:
+        r=welch(base[mascara],"bf_usd",permitido); r.update(variable=nombre,unidad=unidad); sens=pd.concat([sens,pd.DataFrame([r])],ignore_index=True)
+    recuerdo=calidad_recuerdo(d)
     boot=[]; rng=np.random.default_rng(cfg["seed"])
     for funcion in [np.mean,np.median]:
         x=base.loc[base.grupo_cert=="C1","bf_usd"].dropna().to_numpy(); y=base.loc[base.grupo_cert=="C0","bf_usd"].dropna().to_numpy()
@@ -132,7 +148,7 @@ def ejecutar(entrada,salida):
             reps=[funcion(rng.choice(x,len(x),replace=True))-funcion(rng.choice(y,len(y),replace=True)) for _ in range(cfg["bootstrap_replicas"])]
             li,ls=np.quantile(reps,[.025,.975]); boot.append(dict(estimando=funcion.__name__,replicas=cfg["bootstrap_replicas"],diferencia=funcion(x)-funcion(y),ic95_inf=li,ic95_sup=ls,metodo="Bootstrap percentil complementario"))
     diagnosticos=[]
-    for g,sub in base.groupby("grupo_cert"):
+    for g,sub in (base.groupby("grupo_cert") if permitido else []):
         x=sub.bf_usd.dropna()
         if 3<=len(x)<=5000 and x.nunique()>1:
             w,p=stats.shapiro(x); diagnosticos.append(dict(grupo=g,n=len(x),W=w,p=p,uso="Diagnóstico; no selecciona automáticamente prueba"))
@@ -148,16 +164,17 @@ def ejecutar(entrada,salida):
     pares=holm(pd.DataFrame(pares)) if pares else pd.DataFrame()
     tablas={"indicadores_hogares":d,"resumen_por_grupo":resumen,"contrastes_economicos":contrastes,"contrastes_sociales":social,
             "frecuencias_sociales":freq,"modelo_HC3":coef,"diagnosticos_modelo":diag,"informacion_modelo":modelo_info,
-            "sensibilidad":sens,"bootstrap_BF":pd.DataFrame(boot),"diagnostico_shapiro":pd.DataFrame(diagnosticos),
+            "sensibilidad":sens,"bootstrap_BF":pd.DataFrame(boot),"diagnostico_shapiro":pd.DataFrame(diagnosticos,columns=["grupo","n","W","p","uso"]),"calidad_recuerdo":recuerdo,
             "welch_combinaciones":pd.DataFrame(combos),"pares_combinaciones":pares}
     for nombre,t in tablas.items(): guardar(t,out/(nombre+".csv"))
     reporte(out,"Comparación doctoral de certificados y no certificados",md,
-            [("Composición de muestra",d.groupby("grupo_cert").size().rename("n").reset_index()),("Comparación económica",contrastes),("Comparación social",social),("Modelo ajustado HC3",coef),("Viabilidad del modelo",modelo_info),("Bootstrap de BF",pd.DataFrame(boot))],
+            [("Composición de muestra",d.groupby("grupo_cert").size().rename("n").reset_index()),("Comparación económica",contrastes),("Comparación social",social),("Modelo ajustado HC3",coef),("Viabilidad del modelo",modelo_info),("Bootstrap de BF",pd.DataFrame(boot)),("Sensibilidad (incluye desfase de recuerdo y fuente con registros)",sens),("Calidad del recuerdo por grupo",recuerdo)],
             ["Los resultados de simulación solo verifican el funcionamiento del procedimiento. No describen a Fortaleza del Valle.",
              "C0 y C1 son grupos independientes. C2, C3 y CU no se incluyen en el contraste principal.",
              "Holm económico excluye el BF primario. Holm social incluye los contrastes sociales y de gestión programados.",
              "El ajuste usa superficie actual y tamaño del hogar; no identifica causalidad.",
              "Para tablas dispersas RxC se aproxima el p mediante Monte Carlo condicional con 19.999 réplicas; no se usa la aproximación asintótica de chi cuadrado.",
+             "Calidad del recuerdo: el periodo es fijo (nov-2025 a oct-2026) y la entrevista es posterior; el desfase se mide en meses desde el cierre. Intercalar entrevistas C0 y C1 en el calendario para que el desfase no difiera entre grupos.",
              "Si el diseño no es aleatorio simple e independiente, el programa entrega descripciones y omite la inferencia simple; requiere adaptar el análisis al diseño."])
     print(f"Doctorado terminado: {out.resolve()}")
 

@@ -101,7 +101,7 @@ ESTADOS_COLS = ["id_hogar","campo","estado","fuente","nota"]
 CONFIG = {
     "version":"1.0", "seed":20261105, "diseno":"aleatorio_simple_independiente",
     "alpha":0.05, "bootstrap_replicas":5000,
-    "modelo_min_n":40, "modelo_min_grupo":15,
+    "modelo_min_n":40, "modelo_min_grupo":15, "recuerdo_max_meses":6,
     "pregrado":{"min_cobertura":0.8,"social_min_validos":4,
                 "pesos_dimensiones":{"economica":1/3,"ecologica":1/3,"social":1/3},
                 "incluir_agua":False,

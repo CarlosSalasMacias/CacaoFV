@@ -81,5 +81,6 @@
         ]
       }
     }
-  }
+  },
+  "recuerdo_max_meses": 6
 }

@@ -54,6 +54,9 @@ def adaptar_kobo(hojas):
         h={c:texto(r.get(c,'')) for c in CODIGOS}
         # El servidor identifica la cuenta que envió; no se usa para identificar al productor.
         h['encuestador']=texto(r.get('_submitted_by','')) or h['encuestador']
+        if not h['fecha']:
+            # Sin fecha capturada: usar la primera marca de tiempo del formulario (AAAA-MM-DD).
+            h['fecha']=next((fecha(r.get(k,'')) for k in ('today','start','_submission_time') if texto(r.get(k,''))),'')
         for c in CODIGOS:
             raw=texto(r.get(c+'_respuesta',h[c])); estado=texto(r.get(c+'_estado',''))
             if raw in ('NS','NR','NA'):

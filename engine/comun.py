@@ -128,6 +128,12 @@ def cargar(path, out):
     d["n_esquemas"]=d.id_hogar.map(cert.groupby("id_hogar").esquema_id.nunique()).fillna(0)
     d["cert_estable"]=d.grupo_cert.map({"C0":0,"C1":1})
     d=derivar(d)
+    # Desfase de recuerdo: el periodo es fijo y la entrevista es posterior; se mide en meses desde su cierre.
+    fechas=pd.to_datetime(d.fecha.replace("",np.nan),errors="coerce")
+    d["desfase_meses"]=(fechas-fin).dt.days/30.4375
+    for i,r in d.iterrows():
+        if r.fecha!="" and pd.isna(fechas[i]): aviso(r.id_hogar,"fecha","Fecha de entrevista no interpretable: no se calcula el desfase de recuerdo.")
+        elif pd.notna(fechas[i]) and fechas[i]<fin: aviso(r.id_hogar,"fecha","Entrevista antes del cierre del periodo: el año de referencia no está completo")
     for i,r in d.iterrows():
         if pd.notna(r.cf_usd) and pd.notna(r.cubre_gastos_decl) and int(r.cf_usd>=0)!=r.cubre_gastos_decl:
             aviso(r.id_hogar,"cubre_gastos_decl","No coincide con flujo de ventas. Revisar sin corregir automáticamente.")

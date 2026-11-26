@@ -2,10 +2,9 @@
 from pathlib import Path
 import json, re, hashlib, zipfile, io, shutil
 import pandas as pd
-from esquema import CODIGOS, CAMPOS, CERT_COLS, VENTAS_COLS, ESTADOS_COLS
+from esquema import CODIGOS, CAMPOS, CERT_COLS, VENTAS_COLS, ESTADOS_COLS, VERSION
 from comun import ErrorDatos
 
-VERSION = '0.5.0'
 PERIODO = ('2025-11-01', '2026-10-31')
 
 def texto(v):

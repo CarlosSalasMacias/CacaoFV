@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 
 ROOT = Path(__file__).resolve().parent
+VERSION = '0.6.0'
 
 def campo(codigo, pregunta, etiqueta, unidad, tipo="numero", opciones=None, minimo=None, maximo=None):
     return dict(codigo=codigo, pregunta=pregunta, etiqueta=etiqueta, unidad=unidad,

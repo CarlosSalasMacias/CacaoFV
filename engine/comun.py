@@ -1,9 +1,9 @@
 """Carga, validación y cálculos compartidos. Solo lee Excel; no lo reescribe."""
 from pathlib import Path
-import json, sys, platform, html
+import json, sys, platform, html, hashlib
 import numpy as np
 import pandas as pd
-from esquema import CAMPOS, CODIGOS, INDICE, CERT_COLS, VENTAS_COLS, ESTADOS_COLS, ROOT, CONFIG
+from esquema import CAMPOS, CODIGOS, INDICE, CERT_COLS, VENTAS_COLS, ESTADOS_COLS, ROOT, CONFIG, VERSION
 
 class ErrorDatos(ValueError):
     pass
@@ -184,6 +184,13 @@ def derivar(d):
 def guardar(t,path):
     pd.DataFrame(t).to_csv(path,index=False,encoding="utf-8-sig",float_format="%.10g")
 
+def huella_codigo():
+    """SHA-256 de cada módulo del motor y de la configuración, más un hash combinado (orden alfabético)."""
+    archivos=sorted(list(ROOT.glob("*.py"))+[ROOT/"configuracion.json"],key=lambda p:p.name)
+    h={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in archivos if p.exists()}
+    h["combinado"]=hashlib.sha256("".join(f"{k}:{v}" for k,v in sorted(h.items())).encode()).hexdigest()
+    return h
+
 def reporte(out,titulo,md,secciones,notas):
     out=Path(out)
     sim=md.get("tipo_datos")=="SIMULACION"
@@ -196,7 +203,7 @@ def reporte(out,titulo,md,secciones,notas):
     css="body{font:15px Arial;max-width:1250px;margin:35px auto;padding:0 20px;color:#222}h1{font-size:26px}h2{font-size:19px;margin-top:30px}table{border-collapse:collapse;font-size:13px;display:block;overflow-x:auto}th{background:#eee;text-align:left}td,th{padding:8px;border-bottom:1px solid #ddd}.marca{font-weight:bold;color:#8b4019}"
     (out/"reporte.html").write_text("<!doctype html><html lang='es'><meta charset='utf-8'><title>"+html.escape(titulo)+"</title><style>"+css+"</style>"+"".join(partes)+"</html>",encoding="utf-8")
     versions={"python":platform.python_version(),"pandas":pd.__version__,"numpy":np.__version__}
-    for mod in ("scipy","statsmodels"):
+    for mod in ("scipy","statsmodels","matplotlib","openpyxl"):
         try: versions[mod]=__import__(mod).__version__
         except ImportError: pass
-    (out/"ejecucion.json").write_text(json.dumps({"metadatos":md,"configuracion":config(),"versiones":versions},ensure_ascii=False,indent=2),encoding="utf-8")
+    (out/"ejecucion.json").write_text(json.dumps({"version_app":VERSION,"huella_codigo":huella_codigo(),"metadatos":md,"configuracion":config(),"versiones":versions},ensure_ascii=False,indent=2),encoding="utf-8")

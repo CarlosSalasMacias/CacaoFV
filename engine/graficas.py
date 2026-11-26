@@ -11,8 +11,11 @@ from matplotlib.ticker import FuncFormatter, MaxNLocator
 
 from redaccion import valido
 
-GRUPOS = {'C0': ('Sin certificación (C0)', '#515963', 'o'),
-          'C1': ('Certificación estable (C1)', '#214c74', 'D')}
+# Colores únicos para C0 y C1 en todas las gráficas de ambas tesis (paleta Okabe-Ito,
+# distinguible con daltonismo). El trazo discontinuo de C0 en los biogramas se mantiene
+# como refuerzo para impresión en escala de grises.
+GRUPOS = {'C0': ('Sin certificación (C0)', '#D55E00', 'o'),
+          'C1': ('Certificación estable (C1)', '#0072B2', 'D')}
 DIMENSIONES = {'economica': 'Económica', 'ecologica': 'Ecológica',
                'social': 'Social', 'IS': 'Índice global'}
 INDICADORES = {

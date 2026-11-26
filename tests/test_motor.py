@@ -52,7 +52,7 @@ class Motor(unittest.TestCase):
                 t=fixture();t['encuesta'].loc[1,campo]=valor
                 with self.assertRaises(ErrorDatos): adaptar_kobo(t)
     def test_c1_contradictorio(self):
-        t=fixture();t['certificaciones'].loc[0,'cert_anual']='0'
+        t=fixture();c=t['certificaciones'];c.loc[c._parent_index==c.loc[0,'_parent_index'],'cert_anual']='0'
         with self.assertRaises(ErrorDatos): adaptar_kobo(t)
     def test_relativizacion_constante_y_sentido(self):
         z,p=normalizar(pd.DataFrame({'A':[2,2,2],'B':[0,5,10]}),{'A':('ecologica',1),'B':('social',-1)})

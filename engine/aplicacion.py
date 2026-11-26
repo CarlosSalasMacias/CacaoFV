@@ -24,16 +24,37 @@ def columnas(tabla):
 def fecha(v):
     return texto(v)[:10]
 
+def validar_exportacion(hojas):
+    """Mensajes específicos para exportaciones vacías o con encabezados de etiquetas."""
+    if all(t.empty for t in hojas.values()):
+        raise ErrorDatos('La exportación no contiene entrevistas. Kobo genera un archivo vacío cuando el formulario aún no tiene envíos.')
+    finales = [re.split(r'[/\\]', str(c))[-1] for t in hojas.values() for c in t.columns]
+    if 'id_hogar' not in finales and any(' ' in c.strip() or '?' in c for c in finales):
+        raise ErrorDatos("Los encabezados parecen textos de preguntas. Exporte con 'Valores y encabezados XML' en lugar de 'Etiquetas'.")
+
 def adaptar_kobo(hojas):
+    validar_exportacion(hojas)
     hojas = {n: columnas(t) for n,t in hojas.items()}
-    principales = [t for t in hojas.values() if 'id_hogar' in t and 'consiente' in t]
-    if len(principales) != 1:
+    nombres_principales = [n for n,t in hojas.items() if 'id_hogar' in t and 'consiente' in t]
+    if len(nombres_principales) != 1:
         raise ErrorDatos('No se reconoce una única hoja principal. Descargue XLSX de Kobo con nombres y valores XML, e incluya todas las hojas.')
-    principal = principales[0]
+    nombre_principal = nombres_principales[0]
+    principal = hojas[nombre_principal]
     if principal.empty: raise ErrorDatos('El archivo no contiene entrevistas.')
     for c in ['grupo_cert','tipo_levantamiento','periodo_inicio','periodo_fin','vc_usd','cc_ins_usd','salud_acceso_estado']:
         if c not in principal: raise ErrorDatos(f'Falta {c}. Revise la versión del formulario y la exportación XML.')
     etapas = set(principal.tipo_levantamiento) - {''}
+    avisos = []
+    if '' not in set(principal.tipo_levantamiento) and len(etapas)==2 and 'SIMULACION' in etapas:
+        # Simulaciones de prueba mezcladas con una sola etapa real: se descartan las simulaciones y sus repeticiones.
+        sim = principal.tipo_levantamiento.eq('SIMULACION')
+        idx_sim = set(principal.loc[sim,'_index']) - {''} if '_index' in principal else set()
+        for id in principal.loc[sim,'id_hogar']:
+            avisos.append(dict(id_hogar=id,campo='tipo_levantamiento',mensaje='Hogar de SIMULACION descartado: el archivo contiene también datos reales.'))
+        principal = principal.loc[~sim].copy(); hojas[nombre_principal] = principal
+        for n,t in hojas.items():
+            if n!=nombre_principal and '_parent_index' in t: hojas[n] = t.loc[~t._parent_index.isin(idx_sim)].copy()
+        etapas = set(principal.tipo_levantamiento) - {''}
     if len(etapas)!=1 or '' in set(principal.tipo_levantamiento):
         raise ErrorDatos('El archivo mezcla etapas o tiene etapas vacías. Exporte SIMULACION, PILOTO o CAMPO por separado.')
     etapa = next(iter(etapas))
@@ -49,7 +70,7 @@ def adaptar_kobo(hojas):
     if indices.ne('').any() and (indices.eq('').any() or indices.duplicated().any()):
         raise ErrorDatos('_index vacío o duplicado: no es posible vincular las hojas repetidas.')
     padres = dict(zip(indices,principal.id_hogar))
-    hogares=[]; estados=[]; certs=[]; ventas=[]; avisos=[]
+    hogares=[]; estados=[]; certs=[]; ventas=[]; c1_ok=set()
     for _,r in principal.iterrows():
         h={c:texto(r.get(c,'')) for c in CODIGOS}
         # El servidor identifica la cuenta que envió; no se usa para identificar al productor.
@@ -85,8 +106,9 @@ def adaptar_kobo(hojas):
                 anio=texto(r.get('cert_inicio_anio',''))
                 if anual=='1' and anio and float(anio)>2025:
                     raise ErrorDatos(f'{id}: inicio de certificación posterior al inicio del periodo, pero declara cobertura anual.')
-                if h['grupo_cert']=='C1' and (anual!='1' or todo!='1'):
-                    raise ErrorDatos(f'{id}: C1 requiere confirmar cobertura anual y total en cada certificación. Revise su clasificación.')
+                if h['grupo_cert']=='C1':
+                    if anual=='1' and todo=='1': c1_ok.add(id)
+                    else: avisos.append(dict(id_hogar=id,campo='certificacion',mensaje='Certificado incorporado o parcial dentro del periodo; el hogar sigue en C1 porque otro esquema cubre todo el SAF el año completo'))
                 nombre=texto(r.get('esquema_nombre',''))
                 if not nombre: raise ErrorDatos(f'{id}: certificación sin nombre.')
                 certs.append(dict(id_hogar=id,esquema_id=nombre,norma_alcance=texto(r.get('norma_alcance','')),
@@ -101,6 +123,9 @@ def adaptar_kobo(hojas):
                     cantidad_original=texto(r.get('venta_cantidad','')),unidad_original=texto(r.get('venta_unidad','')),
                     kg_por_unidad='1' if texto(r.get('venta_unidad',''))=='KG' else texto(r.get('venta_kg_unidad','')),
                     importe_usd=texto(r.get('venta_importe','')),fuente='KOBO'))
+    for h in hogares:
+        if h['grupo_cert']=='C1' and h['id_hogar'] not in c1_ok:
+            raise ErrorDatos(f"{h['id_hogar']}: C1 requiere al menos un certificado con cobertura anual y total. Revise su clasificación.")
     for _,r in principal.iterrows():
         id=r.id_hogar
         for contador,lista in [('n_certificados',certs),('n_ventas',ventas)]:
